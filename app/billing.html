@@ -41,6 +41,7 @@
             <div class="billing-usage" id="usage"></div>
           </div>
           <button class="btn btn-secondary hidden" id="portal">Administrar suscripción</button>
+          <button class="btn btn-secondary hidden" id="savePaymentMethod" type="button">Guardar medio de pago</button>
         </section>
 
         <div class="billing-cycle-wrap">
@@ -48,7 +49,7 @@
             <button class="cycle-btn active" id="monthlyBtn" type="button">Mensual <span class="cycle-promo">Primeros 50</span></button>
             <button class="cycle-btn" id="annualBtn" type="button">Anual <span class="cycle-promo">Promoción de apertura</span></button>
           </div>
-          <div class="annual-promo-banner" id="annualPromoBanner">Promoción de apertura · los primeros 50 negocios conservan los precios mensuales actuales. Después aplican $299, $499 y $799 al mes.</div>
+          <div class="annual-promo-banner" id="annualPromoBanner">Los primeros 50 negocios que paguen conservan el descuento de apertura para siempre.</div>
         </div>
 
         <div class="pricing-grid" id="pricing">
@@ -110,7 +111,7 @@
 
         <div class="trial-note card">
           <b>Borradores sin costo</b>
-          <p class="muted">En Prueba y Básico puedes mantener hasta 15 tarjetas en borrador; Pro y Negocio incluyen borradores ilimitados. Las tarjetas publicadas tienen su propio límite según tu plan.</p>
+          <p class="muted">Tu mes gratis incluye los cupos de borradores y publicación del plan que elijas. Al terminar, conservamos tus tarjetas y los datos de tus clientes.</p>
         </div>
       </div>
     </main>
@@ -118,14 +119,14 @@
 
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
   <script src="/app/assets/config.js?v=20260924-annual1"></script>
-  <script src="/app/assets/app.js?v=20260924-annual1"></script>
+  <script src="/app/assets/app.js?v=20261201-free-month"></script>
   <script>
     ENLA.bindShell();
     (async()=>{try{
-      await ENLA.requireAuth();
+      if(!await ENLA.requireAuth())return;
+      const ownedBusiness=await ENLA.getBusiness();
       let billing=await ENLA.getBilling();
       let overview=await ENLA.getPublicationOverview().catch(()=>null);
-      const ownedBusiness=await ENLA.getBusiness();
       const promo=await ENLA.getAnnualPromoStatus().catch(()=>null);
       const params=new URLSearchParams(location.search);
       const pending=params.get('publish');
@@ -134,6 +135,13 @@
       const names={trial:'Sin plan',basic:'Básico',pro:'Pro',business:'Negocio'};
       const rank={trial:0,basic:1,pro:2,business:3};
       const courtesy=Boolean(ownedBusiness?.manual_plan);
+      const paidPlan=ownedBusiness.rewards_plan;
+      const trialActive=billing.status==='free_trial';
+      const trialEnded=billing.status==='trial_expired';
+      const canStartTrial=paidPlan==='trial'&&billing.status==='trial'&&!ownedBusiness.free_trial_ends_at
+        &&!ownedBusiness.stripe_subscription_id&&!courtesy;
+      const requestedPlan=Object.hasOwn(rank,params.get('plan'))?params.get('plan'):null;
+      const paymentSetup=params.get('payment_setup');
       const currentInterval=ownedBusiness?.billing_interval==='annual'?'annual':'monthly';
       let selectedInterval=params.get('billing')==='annual'?'annual':(currentInterval==='annual'?'annual':'monthly');
 
@@ -154,14 +162,38 @@
       };
       const monthlyPromoEligible=!promo||promo.has_claim||promo.promo_open;
 
-      document.querySelector('#currentBadge').textContent=names[billing.plan]||billing.plan;
-      document.querySelector('#currentTitle').textContent=billing.plan==='trial'
-        ? 'Todavía no tienes un plan activo'
+      document.querySelector('#currentBadge').textContent=trialActive?'Primer mes gratis':names[billing.plan]||billing.plan;
+      document.querySelector('#currentTitle').textContent=trialActive?`Estás probando el plan ${names[billing.plan]}`
+        : trialEnded?'Tu mes gratis terminó'
+        : canStartTrial?'Elige qué plan probar gratis'
+        : paidPlan==='trial'?'Todavía no tienes un plan activo'
         : `Plan ${names[billing.plan]} · ${currentInterval==='annual'?'Anual':'Mensual'}`;
-      document.querySelector('#currentText').textContent=billing.plan==='trial'
-        ? 'Crea hasta 15 borradores gratis. Contrata un plan cuando quieras publicar.'
+      const currentText=document.querySelector('#currentText');
+      currentText.textContent=trialActive
+        ? `Tu prueba termina el ${ENLA.trialEndLabel(billing.current_period_end)}. Puedes guardar tu medio de pago ahora y confirmar la contratación al terminar. No habrá cobro automático.`
+        : trialEnded?'Contrata un plan para reactivar tus tarjetas. Tus clientes y datos siguen guardados.'
+        : canStartTrial?'Prueba un plan durante un mes con todas sus funciones y cupos. No necesitas tarjeta bancaria.'
+        : paidPlan==='trial'?'Elige un plan para publicar tus tarjetas.'
         : ('Estado: '+billing.status+(billing.current_period_end?' · periodo hasta '+new Date(billing.current_period_end).toLocaleDateString('es-MX'):''));
-      if(courtesy)document.querySelector('#currentText').textContent='Plan de cortesía asignado por Enla Cards. No genera cargos en Stripe.';
+      if(courtesy)currentText.textContent='Plan de cortesía asignado por Enla Cards. No genera cargos en Stripe.';
+
+      if(trialActive){
+        const button=document.querySelector('#savePaymentMethod');
+        button.classList.remove('hidden');
+        button.onclick=async()=>{
+          button.disabled=true;
+          try{await ENLA.paymentMethodSetup();}
+          catch(error){ENLA.msg(document.querySelector('#notice'),error.message);button.disabled=false;}
+        };
+      }
+      if(paymentSetup){
+        try{
+          if(!await ENLA.paymentMethodSetup(paymentSetup))throw new Error('Stripe no confirmó el medio de pago.');
+          ENLA.msg(document.querySelector('#notice'),'Medio de pago guardado. Podrás usarlo cuando decidas contratar.','success');
+          params.delete('payment_setup');
+          history.replaceState(null,'',location.pathname+(params.size?'?'+params:''));
+        }catch(error){ENLA.msg(document.querySelector('#notice'),error.message);}
+      }
 
       if(overview){
         const draftLimit=billing.plan==='pro'||billing.plan==='business'?'∞':'15';
@@ -169,7 +201,7 @@
         document.querySelector('#usage').innerHTML=`<div class="usage-pill"><b>${overview.published_count}</b> / ${overview.published_limit} tarjetas publicadas</div><div class="usage-pill"><b>${drafts}</b> / ${draftLimit} tarjetas en borrador</div>`;
       }
 
-      if(billing.plan!=='trial'&&!courtesy&&ownedBusiness?.stripe_subscription_id){
+      if(paidPlan!=='trial'&&!courtesy&&ownedBusiness?.stripe_subscription_id){
         document.querySelector('#portal').classList.remove('hidden');
         document.querySelector('#portal').onclick=()=>ENLA.openBillingPortal();
       }
@@ -183,12 +215,12 @@
 
       const promoBanner=document.querySelector('#annualPromoBanner');
       if(promo?.has_claim){
-        promoBanner.textContent='Tu negocio forma parte de los primeros 50. Conservas los precios de apertura: Básico $149, Pro $249 y Negocio $499 al mes, además del precio anual promocional.';
+        promoBanner.textContent='Tu negocio forma parte de los primeros 50. Conservas para siempre los precios de apertura: Básico $149, Pro $249 y Negocio $499 al mes, además del precio anual promocional.';
       }else if(promo && !promo.promo_open){
-        promoBanner.textContent='Promoción de apertura agotada · ahora aplican los precios mensuales regulares de $299, $499 y $799. La promoción anual también terminó.';
+        promoBanner.textContent='Promoción agotada para nuevas altas. Los negocios que pagaron dentro de los primeros 50 conservan el descuento para siempre.';
         promoBanner.classList.add('sold-out');
       }else if(promo){
-        promoBanner.textContent=`Promoción de apertura · primeros 50 negocios · ${promo.available_count} lugar${Number(promo.available_count)===1?'':'es'} disponible${Number(promo.available_count)===1?'':'s'} · mensual desde $149. Después: $299, $499 y $799.`;
+        promoBanner.textContent=`Los primeros 50 negocios que paguen conservan el descuento para siempre · ${promo.available_count} lugar${Number(promo.available_count)===1?'':'es'} disponible${Number(promo.available_count)===1?'':'s'}.`;
       }
 
       function renderPricing(){
@@ -218,7 +250,7 @@
             highlight.classList.add('hidden');
           }
 
-          card.classList.toggle('current-plan',plan===billing.plan);
+          card.classList.toggle('current-plan',plan===billing.plan||(canStartTrial&&plan===requestedPlan));
           if(plan===billing.plan&&!card.querySelector('.current-plan-ribbon'))card.insertAdjacentHTML('afterbegin','<span class="current-plan-ribbon">PLAN ACTUAL</span>');
           const btn=card.querySelector('.choose');
           btn.disabled=false;
@@ -226,6 +258,15 @@
           btn.classList.toggle('btn-secondary',!btn.classList.contains('btn-primary'));
           btn.textContent=`Elegir ${names[plan]}`;
 
+          if(canStartTrial){
+            btn.textContent=`Probar ${names[plan]} gratis`;
+            return;
+          }
+          if(trialActive){
+            btn.disabled=true;
+            btn.textContent=plan===billing.plan?'Tu plan en prueba':'Disponible al terminar tu prueba';
+            return;
+          }
           if(courtesy){
             btn.disabled=true;
             btn.textContent=plan===billing.plan?'Tu plan de cortesía':'Solicitar cambio a Enla';
@@ -266,13 +307,28 @@
       document.querySelectorAll('.choose').forEach(btn=>btn.onclick=async()=>{
         if(btn.disabled)return;
         const plan=btn.dataset.plan;
-        if(billing.plan!=='trial'&&currentInterval==='monthly'&&selectedInterval==='annual'){
+        if(canStartTrial){
+          if(!confirm(`¿Iniciar tu mes gratis de ${names[plan]}? La prueba empieza hoy y podrás usar todas las funciones del plan.`))return;
+          btn.disabled=true;
+          try{
+            await ENLA.startFreeTrial(plan);
+            if(pending){
+              await ENLA.publishProgram(pending);
+              location.replace('/app/card-detail.html?id='+encodeURIComponent(pending));
+            }else location.replace('/app/dashboard.html');
+          }catch(error){
+            ENLA.msg(document.querySelector('#notice'),error.message);
+            btn.disabled=false;
+          }
+          return;
+        }
+        if(paidPlan!=='trial'&&currentInterval==='monthly'&&selectedInterval==='annual'){
           const ok=confirm('Vas a cambiar tu suscripción a facturación anual. Stripe aplicará el ajuste y cobro correspondiente al cambiar el periodo. ¿Continuar?');
           if(!ok)return;
         }
         btn.disabled=true;
         const old=btn.textContent;
-        btn.textContent=billing.plan==='trial'?'Abriendo Stripe…':'Actualizando plan…';
+        btn.textContent=paidPlan==='trial'?'Abriendo Stripe…':'Actualizando plan…';
         try{
           const result=await ENLA.startCheckout(plan,pending,selectedInterval);
           if(result?.updated){

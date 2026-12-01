@@ -70,10 +70,15 @@
     });
 
     const params=new URLSearchParams(location.search);
-    const next=params.get('next')==='dashboard'?'dashboard':'program';
+    const next=params.get('next');
+    const billingParams=new URLSearchParams();
+    if(['basic','pro','business'].includes(params.get('plan')))billingParams.set('plan',params.get('plan'));
+    if(params.get('billing')==='annual')billingParams.set('billing','annual');
 
     function goNext(){
-      location.replace(next==='dashboard'?'/app/dashboard.html':'/app/program.html');
+      const target=next==='billing'?'/app/billing.html'+(billingParams.size?'?'+billingParams:'')
+        :next==='dashboard'?'/app/dashboard.html':'/app/program.html';
+      location.replace(target);
     }
 
     function isPlaceholderBusinessName(value){
