@@ -1,0 +1,84 @@
+<!doctype html><html lang="es"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="icon" type="image/png" href="/assets/favicon.png"><link rel="apple-touch-icon" href="/assets/favicon.png"><title>Mis tarjetas — enla.cards</title><link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin><link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800;900&display=swap" rel="stylesheet"><link rel="stylesheet" href="/app/assets/app.css?v=20260927-roles-dashboard">
+<style>
+.side-brand.dashboard-brand{display:grid;place-items:center;background:none}
+.dashboard-brand img{display:block;width:158px;height:auto;max-width:100%}
+.employee-note{display:inline-flex;align-items:center;gap:7px;margin-top:8px;padding:6px 9px;border-radius:999px;background:#eef6ff;border:1px solid #dbeaff;color:#456b8d;font-size:11px;line-height:1.2}
+.employee-note strong{color:#287fe6;font-weight:800}
+.employee-note span{font-weight:600}
+</style>
+</head><body><div class="app-shell"><aside class="sidebar"><a class="side-brand dashboard-brand" href="/" aria-label="Enlacards, inicio"><img src="/assets/enlacards-logo.png" width="672" height="118" alt=""></a><nav class="nav-list">
+<a class="nav-item" href="/app/dashboard.html">▦ Mis tarjetas</a>
+<a class="nav-item" href="/app/customers.html">♙ Clientes</a>
+<a class="nav-item" href="/app/scan.html">⌗ Escanear</a>
+<a class="nav-item" href="/app/history.html">◴ Historial</a>
+<a class="nav-item" href="/app/settings.html">⚙ Ajustes</a></nav><div class="side-bottom"><button class="btn btn-secondary" id="signOut" style="width:100%">Cerrar sesión</button></div></aside><div class="overlay"></div><main class="main"><header class="topbar"><div style="display:flex;align-items:center;gap:10px"><button class="btn btn-secondary mobile-menu" id="mobileMenu">☰</button><h1>Mis tarjetas</h1></div><a class="btn btn-primary btn-sm" id="createCardTop" href="/app/program.html">＋ Crear tarjeta</a></header><div class="content"><div id="billingBanner"></div>
+<section class="dashboard-card-section"><div class="dashboard-section-head"><div><span class="dashboard-section-kicker">ACTIVAS</span><h2>Publicadas</h2></div><span class="muted small" id="publishedCount"></span></div><div class="cards-grid" id="publishedCards"></div></section>
+<section class="dashboard-card-section dashboard-drafts"><div class="dashboard-section-head"><div><span class="dashboard-section-kicker">EN PREPARACIÓN</span><h2>Borradores</h2></div><span class="muted small" id="draftCount"></span></div><div class="cards-grid" id="draftCards"><a href="/app/program.html" class="card create-tile" id="createTile"><div><div class="plus">＋</div><b>Crear nueva tarjeta</b><p class="muted small">Sellos, visitas, cashback o identificación</p></div></a></div></section></div></main></div><script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script><script src="/app/assets/config.js?v=20260907-publish2"></script><script src="/app/assets/app.js?v=20261201-free-month"></script><script>ENLA.bindShell();ENLA.navActive();(async()=>{try{
+await ENLA.requireAuth();
+const publishedCards=document.querySelector('#publishedCards');
+const draftCards=document.querySelector('#draftCards');
+
+const profile=await ENLA.getAccessProfile();
+const programMap=new Map();
+for(const p of profile.owned||[])programMap.set(p.id,{...p,_access_role:'owner'});
+for(const p of profile.staff||[])if(!programMap.has(p.id))programMap.set(p.id,{...p,_access_role:'staff'});
+const programs=[...programMap.values()];
+
+// Toda cuenta, incluso una creada originalmente como empleado, dispone de su
+// propio espacio/plan. getBusiness() crea ese espacio si se trata de una cuenta antigua.
+const [b,billing,statsRes]=await Promise.all([
+  ENLA.getBusiness(),
+  ENLA.getBilling().catch(()=>null),
+  profile.owned?.length?Promise.resolve(ENLA.sb.rpc('rewards_program_dashboard_stats')).catch(()=>({data:[]})):Promise.resolve({data:[]})
+]);
+
+const trialEnded=billing?.status==='trial_expired';
+const trialActive=billing?.status==='free_trial';
+const trialNames={basic:'Básico',pro:'Pro',business:'Negocio'};
+if(trialActive||billing?.plan==='trial'){
+  const title=trialActive?`Mes gratis · ${trialNames[billing.plan]}`:trialEnded?'Terminó tu mes gratis':'Primer mes gratis';
+  const text=trialActive?`Activo hasta el ${ENLA.trialEndLabel(billing.current_period_end)}. Puedes guardar tu medio de pago cuando quieras.`
+    :trialEnded?'Tus datos siguen guardados. Contrata un plan para reactivar tus tarjetas.'
+    :'Prueba Básico, Pro o Negocio con todas sus funciones durante un mes, sin tarjeta bancaria.';
+  const action=trialActive?'Ver mi prueba':trialEnded?'Ver planes':'Elegir plan de prueba';
+  document.querySelector('#billingBanner').innerHTML=`<div class="trial-banner"><div><b>${title}</b><span>${text}</span></div><a class="btn btn-primary btn-sm" href="/app/billing.html">${action}</a></div>`;
+}
+
+const statsMap=new Map((statsRes?.data||[]).map(x=>[x.program_id,{clients:Number(x.clients||0),moves:Number(x.moves||0),red:Number(x.redemptions||0)}]));
+const ownedIds=new Set((profile.owned||[]).map(x=>x.id));
+
+function makeCard(p){
+  const isStaff=p._access_role==='staff'&&!ownedIds.has(p.id);
+  const stat=isStaff?null:(statsMap.get(p.id)||{clients:0,moves:0,red:0});
+  const type=p.program_type==='cashback'?'Cashback':p.program_type==='visits'?'Visitas':p.program_type==='access'?'Identificación / Acceso':'Sellos';
+  const el=document.createElement('a');
+  el.href=isStaff?'/app/scan.html?program='+encodeURIComponent(p.id):'/app/card-detail.html?id='+encodeURIComponent(p.id);
+  el.className='card program-tile'+(isStaff?' employee-program-tile':'');
+  const paused=trialEnded&&!isStaff&&p.publication_status==='published';
+  const description=paused?'Pausada al terminar el mes gratis.':isStaff
+    ?'Solo tienes permiso para escanear y registrar operaciones.'
+    :p.program_type==='cashback'?'Saldo acumulable':p.program_type==='visits'?(p.goal_count||8)+' visitas incluidas':p.program_type==='access'?((p.service_name||'Acceso')+' · '+(p.validity_days||30)+' días'):(p.goal_count||6)+' sellos para la meta';
+  el.innerHTML=`<div class="program-cover" style="background:${p.primary_color||'#4b63f3'};color:${p.text_color||'#ffffff'}"><div>${p.logo_url?`<img class="mini-logo" src="${p.logo_url}" alt="">`:`<span class="badge">${type}</span>`}</div><div><b>${p.program_name||'Tarjeta'}</b><div class="small" style="opacity:.8">${type}</div></div></div><div class="program-tile-body"><h3>${p.display_name||(isStaff?'Tarjeta asignada':b?.business_name||'Mi negocio')}</h3>${isStaff?'<div class="employee-note"><span>Empleado</span><small>Eres empleado en esta tarjeta</small></div>':''}<p class="muted small program-description">${description}</p>${!isStaff?`<div class="draft-row"><span class="badge ${p.publication_status==='published'?'blue':''}">${p.publication_status==='published'?'Publicada':'Borrador'}</span>${p.publication_status==='draft'?`<button type="button" class="btn btn-primary btn-sm js-publish" data-id="${p.id}">Publicar</button>`:`<button type="button" class="btn btn-secondary btn-sm js-unpublish" data-id="${p.id}">Apagar</button>`}</div><div class="tile-stats"><div class="tile-stat"><b>${stat.clients}</b><small>Clientes</small></div><div class="tile-stat"><b>${stat.moves}</b><small>Movimientos</small></div><div class="tile-stat"><b>${stat.red}</b><small>Canjes</small></div></div>`:`<div class="staff-card-action"><span class="muted small">Acceso operativo</span><span class="btn btn-primary btn-sm">Escanear</span></div>`}</div>`;
+  return el;
+}
+
+const published=programs.filter(p=>p.publication_status==='published');
+const drafts=programs.filter(p=>p.publication_status!=='published');
+const pubFrag=document.createDocumentFragment();
+for(const p of published)pubFrag.appendChild(makeCard(p));
+publishedCards.appendChild(pubFrag);
+const draftFrag=document.createDocumentFragment();
+for(const p of drafts)draftFrag.appendChild(makeCard(p));
+const createTile=document.querySelector('#createTile');
+draftCards.insertBefore(draftFrag,createTile);
+
+document.querySelector('#publishedCount').textContent=published.length===1?'1 tarjeta':published.length+' tarjetas';
+document.querySelector('#draftCount').textContent=drafts.length===1?'1 borrador':drafts.length+' borradores';
+if(!published.length)publishedCards.innerHTML='<div class="card dashboard-empty"><b>Todavía no tienes tarjetas publicadas.</b><p class="muted small">Cuando publiques una tarjeta aparecerá aquí. También verás aquí las tarjetas publicadas donde eres empleado.</p></div>';
+
+function bindActions(){
+ document.querySelectorAll('.js-publish').forEach(btn=>btn.addEventListener('click',async e=>{e.preventDefault();e.stopPropagation();btn.disabled=true;btn.textContent='Revisando…';try{const r=await ENLA.smartPublish(btn.dataset.id);if(r.published)location.reload()}catch(err){alert(err.message);btn.disabled=false;btn.textContent='Publicar'}}));
+ document.querySelectorAll('.js-unpublish').forEach(btn=>btn.addEventListener('click',async e=>{e.preventDefault();e.stopPropagation();if(!confirm('¿Apagar esta tarjeta? Volverá a borrador y liberará un espacio de publicación de tu plan.'))return;btn.disabled=true;try{await ENLA.unpublishProgram(btn.dataset.id);location.reload()}catch(err){alert(err.message);btn.disabled=false}}));
+}
+bindActions();
+}catch(e){const target=document.querySelector('#publishedCards')||document.querySelector('.content');target.insertAdjacentHTML('afterbegin',`<div class="error">${e.message}</div>`);}})();</script></body></html>
