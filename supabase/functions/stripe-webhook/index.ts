@@ -121,11 +121,12 @@ Deno.serve(async (req) => {
       if (updateError) throw updateError;
     };
 
-    if (event.type === 'checkout.session.completed') {
+    if (event.type === 'checkout.session.completed' || event.type === 'checkout.session.async_payment_succeeded') {
       const session: any = event.data.object;
+      if (session.mode !== 'subscription') return new Response('ok');
       const openingPromoClaimable = session.metadata?.opening_promo_claimable === 'true' || (session.metadata?.opening_promo_claimable == null && session.metadata?.annual_promo === 'true');
 
-      if (openingPromoClaimable && session.metadata?.business_id) {
+      if (openingPromoClaimable && session.metadata?.business_id && session.payment_status === 'paid' && session.amount_total > 0) {
         const { error: claimError } = await admin.rpc('rewards_admin_claim_annual_promo', {
           p_business_id: session.metadata.business_id,
           p_session_id: session.id
