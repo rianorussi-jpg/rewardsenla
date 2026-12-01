@@ -384,7 +384,28 @@ async function syncProgramWallets(programId){
 
 
 async function getBilling(){ensureConfigured();const {data,error}=await sb.rpc('rewards_my_billing');if(error)throw error;return Array.isArray(data)?data[0]:data}
-async function startCheckout(plan,publishProgramId=null,billingInterval='monthly'){ensureConfigured();const {data,error}=await sb.functions.invoke('create-checkout-session',{body:{plan,publishProgramId,billingInterval}});if(error)throw error;if(data?.error)throw new Error(data.error);if(data?.updated)return data;if(!data?.url)throw new Error('Stripe no devolvió la página de pago.');location.href=data.url;return data}
+async function startFreeTrial(plan){
+  ensureConfigured();
+  const {data,error}=await sb.rpc('rewards_start_free_trial',{p_plan:plan});
+  if(error)throw error;
+  return data;
+}
+async function paymentMethodSetup(sessionId=null){
+  ensureConfigured();
+  const action=sessionId?'verify_payment_method':'save_payment_method';
+  const {data,error}=await sb.functions.invoke('create-checkout-session',{body:{action,sessionId}});
+  if(error){
+    const response=await error.context?.json?.().catch(()=>null);
+    throw new Error(response?.error||error.message);
+  }
+  if(sessionId)return data?.saved===true;
+  if(!data?.url)throw new Error('Stripe no devolvió la página para guardar el medio de pago.');
+  location.href=data.url;
+}
+function trialEndLabel(value){
+  return new Intl.DateTimeFormat('es-MX',{dateStyle:'long',timeStyle:'short',timeZone:'America/Mexico_City'}).format(new Date(value));
+}
+async function startCheckout(plan,publishProgramId=null,billingInterval='monthly'){ensureConfigured();const {data,error}=await sb.functions.invoke('create-checkout-session',{body:{plan,publishProgramId,billingInterval}});if(error){const response=await error.context?.json?.().catch(()=>null);throw new Error(response?.error||error.message)}if(data?.error)throw new Error(data.error);if(data?.updated)return data;if(!data?.url)throw new Error('Stripe no devolvió la página de pago.');location.href=data.url;return data}
 async function getAnnualPromoStatus(){ensureConfigured();const {data,error}=await sb.rpc('rewards_annual_promo_status');if(error)throw error;return Array.isArray(data)?data[0]:data}
 async function openBillingPortal(){ensureConfigured();const {data,error}=await sb.functions.invoke('create-customer-portal',{body:{}});if(error)throw error;if(data?.error)throw new Error(data.error);location.href=data.url}
 async function getPublicationOverview(programId=null){ensureConfigured();const {data,error}=await sb.rpc('rewards_publication_overview',{p_program_id:programId||null});if(error)throw error;return Array.isArray(data)?data[0]:data}
@@ -400,4 +421,4 @@ async function smartPublish(programId){
 
 function navActive(){buildNav()}
 
-window.ENLA={version:'20260927-card-summary',sb,configured,configError,publicSiteUrl,publicJoinUrl,ensureConfigured,currentUser,requireAuth,getBusiness,getOwnedPrograms,getStaffPrograms,getPrograms,getProgram,getAccessProfile,saveProgram,uploadLogo,uploadProgramMedia,loyaltyMeta,bindShell,navActive,msg,initials,syncWallet,addStamp,useVisit,renewVisits,deactivateVisitCard,redeemReward,spendCashback,addCashbackAmount,setCashbackBalance,markAccess,renewAccess,setAccessExpiry,setAccessStatus,staffScanAction,isProgramStaff,sendWalletNotification,syncProgramWallets,programContext,getBilling,getAnnualPromoStatus,startCheckout,openBillingPortal,getPublicationOverview,publishProgram,unpublishProgram,smartPublish};
+window.ENLA={version:'20260927-card-summary',sb,configured,configError,publicSiteUrl,publicJoinUrl,ensureConfigured,currentUser,requireAuth,getBusiness,getOwnedPrograms,getStaffPrograms,getPrograms,getProgram,getAccessProfile,saveProgram,uploadLogo,uploadProgramMedia,loyaltyMeta,bindShell,navActive,msg,initials,syncWallet,addStamp,useVisit,renewVisits,deactivateVisitCard,redeemReward,spendCashback,addCashbackAmount,setCashbackBalance,markAccess,renewAccess,setAccessExpiry,setAccessStatus,staffScanAction,isProgramStaff,sendWalletNotification,syncProgramWallets,programContext,getBilling,startFreeTrial,paymentMethodSetup,trialEndLabel,getAnnualPromoStatus,startCheckout,openBillingPortal,getPublicationOverview,publishProgram,unpublishProgram,smartPublish};
